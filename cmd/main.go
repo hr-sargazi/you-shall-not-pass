@@ -20,9 +20,16 @@ func main() {
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr})
 	repo := repositories.NewRedisRepository(rdb)
 
-	// Use sliding window algorithm for rate limiting
-	// Alternative: usecases.NewLeakyBucket(repo) for leaky bucket algorithm
-	limiter := usecases.NewSlidingWindow(repo)
+	// Select rate limiting algorithm based on configuration
+	var limiter usecases.Limiter
+	switch cfg.Algorithm {
+	case "leaky_bucket":
+		limiter = usecases.NewLeakyBucket(repo)
+	case "sliding_window", "":
+		limiter = usecases.NewSlidingWindow(repo)
+	default:
+		limiter = usecases.NewSlidingWindow(repo)
+	}
 
 	// Setup HTTP server with rate limiting middleware
 	mux := http.NewServeMux()

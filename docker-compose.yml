@@ -5,7 +5,7 @@ services:
     ports:
       - "6379:6379"
     volumes:
-      - redis_data:/data  # Persistence.
+      - redis_data:/data
     networks:
       - rate_net
     healthcheck:
@@ -20,8 +20,9 @@ services:
       redis:
         condition: service_healthy
     environment:
-      - REDIS_ADDR=redis:6379  # Internal service name.
+      - REDIS_ADDR=redis:6379
       - PORT=8080
+      - RATE_LIMIT_ALGORITHM=sliding_window  # Options: sliding_window, leaky_bucket
     networks:
       - rate_net
     deploy:
@@ -31,9 +32,9 @@ services:
     image: haproxy:alpine
     container_name: rate_haproxy
     volumes:
-      - ./configs/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro  # Updated path.
+      - ./configs/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     ports:
-      - "80:80"  # External access.
+      - "80:80"
     depends_on:
       - backend
     networks:

@@ -30,10 +30,10 @@ A high-performance, distributed rate limiter for API gateways, implemented in Go
                   │     Redis       │  (Global State)
                   │   Port 6379     │
                   │                 │
-                  │  ZSET Keys:     │
-                  │  ratelimit:user1│
-                  │  ratelimit:user2│
-                  │  ...            │
+                  │  Rate Limit Keys:│
+                  │  ratelimit:user1 │ (SlidingWindow)
+                  │  leaky:user1     │ (LeakyBucket)
+                  │  ...             │
                   └─────────────────┘
 ```
 
@@ -42,8 +42,8 @@ A high-performance, distributed rate limiter for API gateways, implemented in Go
 1. **Client** sends request with headers: `X-User-ID` and `X-Limit`
 2. **HAProxy** distributes requests across backend instances (round-robin)
 3. **Backend** (any instance) extracts user ID and limit from headers
-4. **Rate Limiter** (SlidingWindow) checks Redis for current request count
-5. **Redis** stores rate limit state in sorted sets (ZSET) with timestamps
+4. **Rate Limiter** (configurable algorithm: SlidingWindow or LeakyBucket) checks Redis for current request count
+5. **Redis** stores rate limit state (algorithm-specific data structures)
 6. **Response**: Allow (200) or Rate Limited (429)
 
 ### Key Components
@@ -51,7 +51,7 @@ A high-performance, distributed rate limiter for API gateways, implemented in Go
 - **Handlers**: HTTP middleware that extracts user ID/limit and enforces rate limiting
 - **Usecases**: Business logic implementing sliding window algorithm
 - **Repositories**: Redis abstraction layer for storage operations
-- **Config**: Environment-based configuration (Redis address, port)
+- **Config**: Environment-based configuration (Redis address, port, algorithm selection)
 
 ## Approach & Architecture
 
@@ -64,20 +64,27 @@ The codebase is organized in layers:
 - **`internal/usecases/`**: Rate limiting algorithms (SlidingWindow, LeakyBucket)
 - **`internal/repositories/`**: Redis operations abstraction (ZSET operations, pipelines)
 - **`internal/config/`**: Configuration management from environment variables
+- **`tests/`**: Unit tests and benchmarks for rate limiting algorithms
 
-### Rate Limiting Algorithm
+### Rate Limiting Algorithms
 
-**Sliding Window** (default implementation):
+The system supports two algorithms, selectable via the `RATE_LIMIT_ALGORITHM` environment variable:
+
+**Sliding Window** (default):
 - Stores request timestamps in Redis sorted sets (ZSET)
 - Uses nanosecond precision for accurate time windows
 - Removes old timestamps outside the 1-second window
 - Counts requests within the window and compares against limit
 - Sets TTL on keys for automatic cleanup
+- **Storage**: Key format `ratelimit:<user_id>`, sorted set of timestamps
+- **Operations**: Atomic pipeline (remove old, add new, count, expire)
 
-**Storage in Redis**:
-- Key format: `ratelimit:<user_id>`
-- Value: Sorted set of request timestamps (nanoseconds)
-- Operations: Atomic pipeline (remove old, add new, count, expire)
+**Leaky Bucket**:
+- Uses a token bucket approach with debt tracking
+- Tracks request debt and last request time
+- Allows smooth traffic flow with burst capacity
+- **Storage**: Key format `leaky:<user_id>:debt` and `leaky:<user_id>:last`
+- **Operations**: Lua script for atomic debt calculation and update
 
 ### Distributed Design
 
@@ -115,7 +122,12 @@ The codebase is organized in layers:
 
 1. Install Redis: `brew install redis` (Mac) or equivalent
 2. Start Redis: `redis-server`
-3. Set environment (optional): `export REDIS_ADDR=localhost:6379`
+3. Set environment variables (optional):
+   ```bash
+   export REDIS_ADDR=localhost:6379
+   export PORT=8080
+   export RATE_LIMIT_ALGORITHM=sliding_window  # or leaky_bucket
+   ```
 4. Run: `go run cmd/main.go`
 5. Test: `curl -H "X-User-ID: user1" -H "X-Limit: 5" http://localhost:8080/api/protected`
 
@@ -128,8 +140,17 @@ go test ./internal/... -v
 
 ### Benchmarks
 ```bash
-go test ./internal/usecases -bench=.
+# Benchmark both algorithms
+go test -bench=. -benchmem ./tests/
+
+# Benchmark only sliding window
+go test -bench=BenchmarkSlidingWindow -benchmem ./tests/
+
+# Benchmark only leaky bucket
+go test -bench=BenchmarkLeakyBucket -benchmem ./tests/
 ```
+
+**Note**: Benchmarks require a running Redis instance at `localhost:6379`.
 
 ### Load Testing
 
@@ -240,16 +261,37 @@ KEY EVIDENCE SUMMARY
 Environment variables:
 - `REDIS_ADDR`: Redis server address (default: `localhost:6379`)
 - `PORT`: HTTP server port (default: `8080`)
+- `RATE_LIMIT_ALGORITHM`: Rate limiting algorithm to use (default: `sliding_window`)
+  - Options: `sliding_window`, `leaky_bucket`
 
-## Algorithm Alternatives
+## Algorithm Selection
 
-Switch between algorithms in `cmd/main.go`:
-```go
-// Sliding Window (default)
-limiter := usecases.NewSlidingWindow(repo)
+The rate limiting algorithm can be configured via the `RATE_LIMIT_ALGORITHM` environment variable:
 
-// Leaky Bucket (alternative)
-limiter := usecases.NewLeakyBucket(repo)
+### Sliding Window (default)
+- **Environment variable**: `RATE_LIMIT_ALGORITHM=sliding_window` or leave unset
+- **How it works**: Stores request timestamps in Redis sorted sets (ZSET)
+- **Advantages**: Precise rate limiting, prevents burst traffic exploitation
+- **Use case**: When you need accurate per-second rate limiting
+
+### Leaky Bucket
+- **Environment variable**: `RATE_LIMIT_ALGORITHM=leaky_bucket`
+- **How it works**: Uses a token bucket approach with debt tracking
+- **Advantages**: Smooths out traffic bursts, allows some burst capacity
+- **Use case**: When you want to allow occasional bursts while maintaining average rate
+
+### Changing the Algorithm
+
+**Docker Compose**:
+```yaml
+environment:
+  - RATE_LIMIT_ALGORITHM=leaky_bucket  # Change this value
+```
+
+**Local Development**:
+```bash
+export RATE_LIMIT_ALGORITHM=leaky_bucket
+go run cmd/main.go
 ```
 
 ## Scaling Considerations
