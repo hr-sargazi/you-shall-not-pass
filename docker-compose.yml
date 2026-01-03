@@ -5,7 +5,8 @@ services:
     ports:
       - "6379:6379"
     volumes:
-      - redis_data:/data
+      - redis_data:/data  # Persistence.
+    command: redis-server --appendonly yes --appendfsync everysec
     networks:
       - rate_net
     healthcheck:
@@ -22,7 +23,7 @@ services:
     environment:
       - REDIS_ADDR=redis:6379
       - PORT=8080
-      - RATE_LIMIT_ALGORITHM=sliding_window  # Options: sliding_window, leaky_bucket
+      - RATE_LIMIT_ALGORITHM=sliding_window
     networks:
       - rate_net
     deploy:

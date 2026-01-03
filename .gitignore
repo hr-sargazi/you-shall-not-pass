@@ -1,0 +1,58 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+main
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+
+# Dependency directories
+vendor/
+
+# Go workspace file
+go.work
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Load test results and outputs
+load_tests/performance_results_*/
+load_tests/*_results.json
+load_tests/*_output.txt
+load_tests/*_console.txt
+load_tests/*_docker_stats.txt
+load_tests/load_test_report_*.txt
+load_tests/docker_stats.log
+load_tests/summary_report.txt
+
+# Performance test outputs
+performance_results_*/
+*_results.json
+*_output.txt
+*_console.txt
+*_docker_stats.txt
+load_test_report_*.txt
+docker_stats.log
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.bak
+*.bak2
+

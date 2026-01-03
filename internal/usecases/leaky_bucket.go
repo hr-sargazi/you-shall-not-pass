@@ -7,6 +7,16 @@ import (
 	"github.com/hr-sargazi/you-shall-not-pass/internal/repositories"
 )
 
+// LeakyBucket implements rate limiting using a leaky bucket algorithm.
+// It tracks request debt and allows smooth traffic flow with burst capacity.
+//
+// Architecture Decision: Uses Lua scripts for atomic operations, ensuring
+// debt calculation and update happen atomically on the Redis server.
+// This eliminates race conditions without requiring client-side coordination.
+//
+// Trade-off: Leaky bucket allows some burst traffic (up to the limit) but
+// smooths out traffic over time. This is different from sliding window which
+// is more strict about per-second limits.
 type LeakyBucket struct {
 	repo repositories.RateRepo
 }
@@ -15,6 +25,17 @@ func NewLeakyBucket(repo repositories.RateRepo) *LeakyBucket {
 	return &LeakyBucket{repo: repo}
 }
 
+// Limit checks if a request should be allowed based on the leaky bucket algorithm.
+// It uses a Lua script to atomically calculate debt and update state in Redis.
+// Returns true if request is allowed, false if rate limit exceeded.
+//
+// This function ensures global consistency by storing all state in Redis, allowing
+// multiple backend instances to share the same rate limit state.
+//
+// Optimization: Lua script executes atomically on Redis server, reducing network
+// round-trips and ensuring consistency without client-side coordination.
+//
+// Fail-safe: Returns false (reject) on any Redis error to prioritize system protection.
 func (l *LeakyBucket) Limit(userID string, limit int) bool {
 	key := fmt.Sprintf("leaky:%s", userID)
 	now := time.Now().Unix()
